@@ -55,10 +55,8 @@ included: `tools/fetch-test-data.sh` downloads them, then
 - All pass: blargg's CPU, timing, sound, OAM bug and interrupt time ROMs, mooneye-test-suite,
   dmg-acid2, cgb-acid2, cgb-acid-hell, and those of mealybug-tearoom with a reference picture.
 - AGE: all pass, but the third phase of `oam-write-dmgC` is not judged.
-- gambatte: every ROM that shows a hex result passes. Of the 220 runs judged by whether they make a
-  sound, 52 fail, on the exact timing of the pulse channels and on writes to a running envelope
-  (`crates/gb/src/gambatte_failing.txt` lists them). The ROMs that come with only a picture are not
-  judged.
+- gambatte: every ROM that shows a hex result passes, and every one judged by whether it makes a
+  sound. Those that come with only a picture are not judged.
 - wilbertpol's fork of mooneye, its `acceptance` ROMs: all but 7 Game Boy Color ROMs, which test a
   later revision of the console.
 - GBMicrotest: all but 2 of the ROMs that report a result.

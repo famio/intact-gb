@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::apu::Apu;
+use crate::apu::{Apu, Moment};
 use crate::cartridge::ColorSupport;
 use crate::cheat::Bank;
 use crate::compatibility::{self, CompatibilityPalettes};
@@ -896,6 +896,8 @@ impl Machine {
         self.set_double_speed(!self.double_speed);
         if self.double_speed {
             self.apu().enter_double_speed();
+        } else {
+            self.apu().leave_double_speed();
         }
     }
 
@@ -2503,7 +2505,13 @@ impl Machine {
             }
             // Only the frame sequencer reads a length counter: these need no cycles passed first.
             0xFF1B | 0xFF20 => self.apu.write(addr, value),
-            0xFF10..=0xFF3F => self.apu().write(addr, value),
+            0xFF10..=0xFF3F => {
+                let moment = Moment {
+                    clock_in: Some(self.timer.cycles_to_apu_clock(self.double_speed)),
+                    double_speed: self.double_speed,
+                };
+                self.apu().write_at(addr, value, moment);
+            }
             0xFF0F => self.interrupt_flags = value & 0x1F,
             // KEY0: bit 2 is DMG compatibility (Pan Docs, "CGB Registers"); BANK locks it.
             0xFF4C if self.cgb() && self.boot_mapped => self.ppu.compatible = value & 0x04 != 0,

@@ -38,6 +38,12 @@ impl Timer {
         self.counter.wrapping_add(4) & apu_bit(double_speed) != 0
     }
 
+    /// The M-cycles until that bit next falls, if nothing writes DIV.
+    pub fn cycles_to_apu_clock(&self, double_speed: bool) -> u16 {
+        let period = apu_bit(double_speed) * 2;
+        (period - self.counter % period).div_ceil(4)
+    }
+
     /// The bit whose falls drive the serial clock's last divider stage: bit 7 of the system
     /// counter, or bit 2 for a CGB's fast clock.
     pub fn serial_clock(&self, fast: bool) -> bool {
@@ -262,6 +268,22 @@ crate::state::snapshot!(Timer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_apu_clock_falls_when_it_is_said_to() {
+        for double_speed in [false, true] {
+            for start in (0..0x4000).step_by(0x3C) {
+                let mut timer = Timer::new(start);
+                let cycles = timer.cycles_to_apu_clock(double_speed);
+                (1..cycles).for_each(|_| {
+                    timer.tick();
+                });
+                let before = timer.apu_clock(double_speed);
+                timer.tick();
+                assert!(before && !timer.apu_clock(double_speed), "from {start:04X}");
+            }
+        }
+    }
 
     #[test]
     fn quiet_cycles_passed_together_leave_what_each_ticked_alone_does() {

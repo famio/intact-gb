@@ -6,6 +6,15 @@ pub const FULL_SCALE: i32 = 4 * 15 * 8;
 const WAVE_TRIGGER_DELAY: i32 = 6;
 const WAVE_ACCESS_WINDOW: u64 = 2;
 const WAVE_RETRIGGER_WINDOW: i32 = 2;
+// T-cycles a pulse channel's first step after a trigger is late by, fitted to gambatte's
+// ch1_duty0_pos6_to_pos7_timing. In double speed it is two less for a write halfway between two
+// ticks of the channel's 1 MHz clock.
+const PULSE_TRIGGER_DELAY: i32 = 5;
+const PULSE_TRIGGER_DELAY_DOUBLE_SPEED: i32 = 8;
+// How much less late it is on a channel already playing (SameSuite's channel_1_restart).
+const PULSE_RETRIGGER_LEAD: i32 = 4;
+// How long a return from double speed holds the channels, fitted to its speedchange ROMs.
+const SPEED_RETURN_HELD: i32 = 3;
 // Bits that always read back as 1, for $FF10-$FF2F.
 const READ_MASK: [u8; 0x20] = [
     0x80, 0x3F, 0x00, 0xFF, 0xBF, 0xFF, 0x3F, 0x00, 0xFF, 0xBF, 0x7F, 0xFF, 0x9F, 0xFF, 0xBF, 0xFF,
@@ -66,9 +75,9 @@ impl Envelope {
         self.period = value & 7;
     }
 
-    fn trigger(&mut self) {
+    fn trigger(&mut self, late: u8) {
         self.volume = self.initial;
-        self.timer = self.period;
+        self.timer = self.period + late;
     }
 
     fn clock(&mut self) {
@@ -116,6 +125,21 @@ impl Sweep {
     }
 }
 
+/// When a register write happens, as far as a trigger's timing goes by it.
+#[derive(Clone, Copy, Default)]
+pub struct Moment {
+    /// The M-cycles to DIV's next edge for the frame sequencer, 1 being the one after the write's.
+    pub clock_in: Option<u16>,
+    pub double_speed: bool,
+}
+
+// What a trigger puts off: the first step in T-cycles, the rest in their own clocks.
+struct Late {
+    step: i32,
+    envelope: u8,
+    sweep: u8,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Square {
     on: bool,
@@ -126,6 +150,10 @@ struct Square {
     frequency: u16,
     timer: i32,
     position: u8,
+    // Whether the duty cycle was high at the last step, which is as far as the output follows it:
+    // low until the first step after the APU comes on (Pan Docs, "Audio Details"), and unmoved by
+    // a new duty until the next (gambatte's ch1_duty0_to_duty3_pos3).
+    high: bool,
     sweep: Sweep,
     // The sweep has overflowed on the frame sequencer's clock: the channel stops an M-cycle on.
     stopping: bool,
@@ -145,39 +173,42 @@ impl Square {
         let stepped = self.timer <= 0;
         while self.timer <= 0 {
             self.timer += self.period();
-            self.position = (self.position + 1) & 7;
+            self.step(1);
         }
         stepped
     }
 
+    fn step(&mut self, steps: u32) {
+        self.position = ((self.position as u32 + steps) & 7) as u8;
+        self.high = DUTY[self.duty as usize] >> (7 - self.position) & 1 != 0;
+    }
+
     // How many steps on its output's high bit next changes.
     fn steps_to_change(&self) -> u8 {
-        let duty = DUTY[self.duty as usize];
-        let ahead = duty.rotate_left(self.position as u32);
-        // Bit 7 of `ahead` is the current position's; flip the rest to find the first that differs.
-        let differs = if ahead & 0x80 != 0 { !ahead } else { ahead };
-        (differs << 1).leading_zeros() as u8 + 1
+        // The next step's in bit 7. Every duty has both, so one of the eight differs.
+        let ahead = DUTY[self.duty as usize].rotate_left(self.position as u32 + 1);
+        let differs = if self.high { !ahead } else { ahead };
+        differs.leading_zeros() as u8 + 1
     }
 
     fn output(&self) -> u8 {
-        let high = DUTY[self.duty as usize] >> (7 - self.position) & 1;
-        if self.on {
-            high * self.envelope.volume
-        } else {
-            0
-        }
+        if self.on && self.high { self.envelope.volume } else { 0 }
     }
 
-    fn trigger(&mut self, has_sweep: bool) {
+    fn trigger(&mut self, has_sweep: bool, late: Late) {
+        self.timer = self.period() + late.step;
+        if self.on {
+            self.timer -= PULSE_RETRIGGER_LEAD;
+        }
         self.on = self.dac;
         self.stopping = false;
-        self.timer = self.period();
-        self.envelope.trigger();
+        self.envelope.trigger(late.envelope);
         if has_sweep {
             let sweep = &mut self.sweep;
             sweep.shadow = self.frequency;
             sweep.negated_since_trigger = false;
             sweep.reload();
+            sweep.timer += late.sweep;
             sweep.enabled = sweep.period != 0 || sweep.shift != 0;
             if sweep.shift != 0 && sweep.next().is_none() {
                 self.on = false;
@@ -319,6 +350,10 @@ pub struct Apu {
     sequencer_lags: bool,
     // A frame sequencer clock held back an M-cycle.
     clock_due: bool,
+    // Whether the pulse channels' 1 MHz clock ticks two T-cycles off `cycle`'s multiples of
+    // four: it starts as the APU comes on (SameSuite's channel_1_align) and shifts with each
+    // switch to double speed.
+    ticks_off: bool,
     square: [Square; 2],
     wave: Wave,
     noise: Noise,
@@ -341,6 +376,7 @@ impl Apu {
             step: 0,
             sequencer_lags: false,
             clock_due: false,
+            ticks_off: false,
             square: [Square::default(); 2],
             wave: Wave::default(),
             noise: Noise::default(),
@@ -366,6 +402,14 @@ impl Apu {
         apu.square[0].envelope.volume = 0;
         apu.write(0xFF24, 0x77);
         apu.write(0xFF25, 0xF3);
+        // Channel 1 goes on with the last note's frequency. How far it and the frame sequencer
+        // have come is fitted to gambatte's ch1_init_pos and ch2_init_env_counter_timing.
+        let (step, position, timer) = if cgb { (0, 6, 149) } else { (1, 2, 25) };
+        apu.step = step;
+        let square = &mut apu.square[0];
+        square.frequency = 0x7C1;
+        square.step(position);
+        square.timer = timer;
         apu
     }
 
@@ -528,7 +572,7 @@ impl Apu {
                 (square $i:literal) => {{
                     let square = &mut self.square[$i];
                     let was = square.output() as i32;
-                    square.position = (square.position as u32 + jump[$i] & 7) as u8;
+                    square.step(jump[$i]);
                     next[$i] = due[$i] + periods[$i];
                     let step = square.output() as i32 - was;
                     level[0] -= weights[$i][0] * step;
@@ -650,7 +694,9 @@ impl Apu {
         for (i, square) in self.square.iter_mut().enumerate() {
             if runs[i] {
                 let steps = left(&mut next[i], periods[i]);
-                square.position = ((square.position as i64 + steps) & 7) as u8;
+                if steps > 0 {
+                    square.step((steps & 7) as u32);
+                }
                 square.timer = (next[i] - end) as i32;
             }
         }
@@ -783,8 +829,18 @@ impl Apu {
         }
     }
 
+    /// The channels stand still for three T-cycles, as the PPU does.
+    pub fn leave_double_speed(&mut self) {
+        for square in &mut self.square {
+            square.timer += SPEED_RETURN_HELD;
+        }
+        self.wave.timer += SPEED_RETURN_HELD;
+        self.noise.timer += SPEED_RETURN_HELD;
+    }
+
     pub fn enter_double_speed(&mut self) {
         self.sequencer_lags = !self.sequencer_lags;
+        self.ticks_off = !self.ticks_off;
     }
 
     /// Called on each falling edge of DIV bit 4, or bit 5 in double speed, 512 times a second.
@@ -872,7 +928,12 @@ impl Apu {
         }
     }
 
+    /// A write whose moment makes no difference: any but a trigger.
     pub fn write(&mut self, addr: u16, value: u8) {
+        self.write_at(addr, value, Moment::default());
+    }
+
+    pub fn write_at(&mut self, addr: u16, value: u8, moment: Moment) {
         self.unmixed |= !matches!(addr, 0xFF1B | 0xFF20);
         match addr {
             0xFF30..=0xFF3F => {
@@ -883,7 +944,7 @@ impl Apu {
             0xFF26 => self.switch(value & 0x80 != 0, false),
             0xFF10..=0xFF25 if self.powered => {
                 self.regs[addr as usize - 0xFF10] = value;
-                self.write_register(addr, value);
+                self.write_register(addr, value, moment);
             }
             // The DMG keeps length counters writable while the APU is off; a CGB does not.
             0xFF11 | 0xFF16 if !self.cgb => {
@@ -906,6 +967,7 @@ impl Apu {
             self.powered = true;
             self.step = if div_bit { 7 } else { 0 };
             self.sequencer_lags = false;
+            self.ticks_off = self.cycle & 2 != 0;
             self.clock_due = false;
             return;
         }
@@ -931,7 +993,31 @@ impl Apu {
         self.powered = false;
     }
 
-    fn write_register(&mut self, addr: u16, value: u8) {
+    // Whether the frame sequencer is clocked within `cycles` M-cycles of `moment`'s write.
+    fn clocked_within(&self, cycles: u16, moment: Moment) -> bool {
+        // In double speed the clock can lag the DIV edge `clock_in` counts to.
+        let lag = (moment.double_speed && self.sequencer_lags) as u16;
+        self.clock_due || moment.clock_in.is_some_and(|clock_in| clock_in + lag <= cycles)
+    }
+
+    // The clocks a trigger at `moment` adds to an envelope's first period: the one it is too
+    // late for, and one more just before the step that clocks envelopes (Pan Docs, "Audio
+    // Details"). A clock in the M-cycle after the write's comes too soon.
+    fn envelope_delay(&self, moment: Moment) -> u8 {
+        let missed = self.clocked_within(1, moment);
+        let next = (self.step + missed as u8) & 7;
+        (missed && self.step == 7) as u8 + (next == 7) as u8
+    }
+
+    // The clock a trigger at `moment` is too late for its sweep to count: a CGB's takes an
+    // M-cycle longer to start (gambatte's ch1_init_reset_sweep_counter_timing).
+    fn sweep_delay(&self, moment: Moment) -> u8 {
+        let reach = if self.cgb { 2 } else { 1 };
+        let missed = self.clocked_within(reach, moment);
+        (missed && matches!(self.step, 2 | 6)) as u8
+    }
+
+    fn write_register(&mut self, addr: u16, value: u8, moment: Moment) {
         let extra = self.extra_length_clock();
         match addr {
             0xFF10 => {
@@ -961,11 +1047,21 @@ impl Apu {
             }
             0xFF14 | 0xFF19 => {
                 let first = addr == 0xFF14;
+                let late = Late {
+                    step: if moment.double_speed {
+                        let halfway = (self.cycle & 2 != 0) != self.ticks_off;
+                        PULSE_TRIGGER_DELAY_DOUBLE_SPEED - 2 * halfway as i32
+                    } else {
+                        PULSE_TRIGGER_DELAY
+                    },
+                    envelope: self.envelope_delay(moment),
+                    sweep: self.sweep_delay(moment),
+                };
                 let square = &mut self.square[!first as usize];
                 square.frequency = square.frequency & 0xFF | ((value & 7) as u16) << 8;
                 square.on &= square.length.write_control(value, 64, extra);
                 if value & 0x80 != 0 {
-                    square.trigger(first);
+                    square.trigger(first, late);
                 }
             }
             0xFF1A => {
@@ -1000,11 +1096,12 @@ impl Apu {
                 self.noise.divisor = value & 7;
             }
             0xFF23 => {
+                let late = self.envelope_delay(moment);
                 let noise = &mut self.noise;
                 noise.on &= noise.length.write_control(value, 64, extra);
                 if value & 0x80 != 0 {
                     noise.on = noise.dac;
-                    noise.envelope.trigger();
+                    noise.envelope.trigger(late);
                     noise.lfsr = 0x7FFF;
                     noise.timer = noise.period();
                 }
@@ -1043,6 +1140,7 @@ crate::state::snapshot!(Square {
     frequency: u16,
     timer: i32,
     position: u8,
+    high: bool,
     sweep: Sweep,
     stopping: bool,
 });
@@ -1076,6 +1174,7 @@ crate::state::snapshot!(Apu {
     step: u8,
     sequencer_lags: bool,
     clock_due: bool,
+    ticks_off: bool,
     square: [Square; 2],
     wave: Wave,
     noise: Noise,
@@ -1187,6 +1286,8 @@ mod tests {
     fn duty_cycles_set_the_share_of_high_steps() {
         for (duty, high) in [(0, 1), (1, 2), (2, 4), (3, 6)] {
             let mut apu = square(duty, 0xF0);
+            // The first step is late.
+            (0..3).for_each(|_| apu.tick(CYCLES_PER_TICK));
             let steps = (0..8)
                 .filter(|_| {
                     apu.tick(CYCLES_PER_TICK);
@@ -1195,6 +1296,106 @@ mod tests {
                 .count();
             assert_eq!(steps, high, "duty {duty}");
         }
+    }
+
+    #[test]
+    fn a_pulse_starts_low_and_takes_a_new_duty_at_its_next_step() {
+        // Duty 1 is high at the position the APU comes on at.
+        let mut apu = square(1, 0xF0);
+        assert_eq!(apu.square[0].output(), 0);
+        while apu.square[0].position != 7 {
+            apu.tick(CYCLES_PER_TICK);
+        }
+        assert_eq!(apu.square[0].output(), 15);
+        // Duty 3 is low there.
+        apu.write(0xFF11, 3 << 6);
+        assert_eq!(apu.square[0].output(), 15);
+    }
+
+    #[test]
+    fn a_trigger_just_before_an_envelope_clock_waits_one_more() {
+        let volume_after = |clocks: u8, moment: Moment| {
+            let mut apu = square(2, 0x09);
+            (0..clocks).for_each(|_| apu.clock_frame_sequencer(false));
+            apu.write_at(0xFF14, 0x87, moment);
+            (clocks..8).for_each(|_| apu.clock_frame_sequencer(false));
+            apu.square[0].envelope.volume
+        };
+        let soon = Moment {
+            clock_in: Some(1),
+            ..Moment::default()
+        };
+        assert_eq!(volume_after(6, Moment::default()), 1);
+        // As late as the clock itself, which makes the envelope's the next.
+        assert_eq!(volume_after(6, soon), 0);
+        assert_eq!(volume_after(7, Moment::default()), 0);
+        assert_eq!(volume_after(7, soon), 0);
+    }
+
+    // The clock comes an M-cycle after the DIV edge there.
+    #[test]
+    fn a_trigger_before_a_lagging_clock_misses_it_too() {
+        let mut apu = square(2, 0x09);
+        apu.write(0xFF10, 0x10);
+        (0..2).for_each(|_| apu.clock_frame_sequencer(false));
+        apu.enter_double_speed();
+        let at_edge = Moment {
+            clock_in: Some(4096),
+            double_speed: true,
+        };
+        assert_eq!(apu.sweep_delay(at_edge), 0);
+        apu.clock_frame_sequencer(true);
+        assert!(apu.clock_due);
+        assert_eq!(apu.sweep_delay(at_edge), 1);
+        let mut before = square(2, 0x09);
+        before.enter_double_speed();
+        let soon = Moment {
+            clock_in: Some(1),
+            ..at_edge
+        };
+        assert!(!before.clocked_within(1, soon) && before.clocked_within(2, soon));
+    }
+
+    #[test]
+    fn a_trigger_in_double_speed_goes_by_the_channel_s_own_clock() {
+        let delay = |on_at: u32, trigger_at: u32| {
+            let mut apu = Apu::new(true);
+            apu.tick(on_at);
+            apu.write(0xFF26, 0x80);
+            apu.write(0xFF12, 0xF0);
+            apu.tick(trigger_at);
+            let moment = Moment {
+                clock_in: None,
+                double_speed: true,
+            };
+            apu.write_at(0xFF14, 0x87, moment);
+            apu.square[0].timer - apu.square[0].period()
+        };
+        for on_at in [4, 6] {
+            assert_eq!([delay(on_at, 8), delay(on_at, 10)], [8, 6]);
+        }
+    }
+
+    #[test]
+    fn a_pulse_triggered_while_it_plays_steps_sooner() {
+        let mut apu = square(2, 0xF0);
+        assert_eq!(apu.square[0].timer, 4 + PULSE_TRIGGER_DELAY);
+        apu.write(0xFF14, 0x87);
+        assert_eq!(
+            apu.square[0].timer,
+            4 + PULSE_TRIGGER_DELAY - PULSE_RETRIGGER_LEAD
+        );
+    }
+
+    #[test]
+    fn a_return_from_double_speed_holds_the_channels() {
+        let mut held = square(2, 0xF0);
+        let mut other = square(2, 0xF0);
+        held.leave_double_speed();
+        held.tick(8);
+        other.tick(8 - SPEED_RETURN_HELD as u32);
+        assert_eq!(held.square[0].timer, other.square[0].timer);
+        assert_eq!(held.square[0].position, other.square[0].position);
     }
 
     #[test]
@@ -1332,9 +1533,17 @@ mod tests {
                     on: true,
                     ..Square::default()
                 };
-                let bit = |p: u8| DUTY[duty as usize] >> (7 - (p & 7)) & 1;
-                let first = (1..8).find(|&k| bit(position + k) != bit(position)).unwrap();
-                assert_eq!(square.steps_to_change(), first, "duty {duty} position {position}");
+                let bit = |p: u8| DUTY[duty as usize] >> (7 - (p & 7)) & 1 != 0;
+                // What the last step left may be another duty's.
+                for high in [false, true] {
+                    let square = Square { high, ..square };
+                    let first = (1..=8).find(|&k| bit(position + k) != high).unwrap();
+                    assert_eq!(
+                        square.steps_to_change(),
+                        first,
+                        "duty {duty} position {position} high {high}"
+                    );
+                }
             }
         }
     }
