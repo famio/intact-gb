@@ -41,9 +41,9 @@ const SPEED_SWITCH_CYCLES: u32 = 32770;
 const SPEED_RETURN_HELD_DOTS: u16 = 3;
 // The system counter as each boot ROM hands over (gambatte div/start_inc).
 const POST_BOOT_DIV_COUNTER: u16 = 0xABC8;
-const POST_BOOT_DIV_COUNTER_CGB: u16 = 0x1E9C;
+pub(crate) const POST_BOOT_DIV_COUNTER_CGB: u16 = 0x1E9C;
 // As a CGB hands over to a cartridge without CGB support (mooneye misc/boot_div-cgbABCDE).
-const POST_BOOT_DIV_COUNTER_CGB_COMPATIBLE: u16 = 0x2674;
+pub(crate) const POST_BOOT_DIV_COUNTER_CGB_COMPATIBLE: u16 = 0x2674;
 
 #[derive(Default)]
 struct Dma {
@@ -456,7 +456,7 @@ impl Machine {
         let mut machine = Self {
             ppu,
             joypad_select: if compatible { 0x30 } else { 0 },
-            apu: Apu::post_boot(model == Chip::Cgb),
+            apu: Apu::post_boot(model == Chip::Cgb, compatible),
             timer: Timer::new(match model {
                 Chip::Dmg => POST_BOOT_DIV_COUNTER,
                 Chip::Cgb if monochrome => POST_BOOT_DIV_COUNTER_CGB_COMPATIBLE,

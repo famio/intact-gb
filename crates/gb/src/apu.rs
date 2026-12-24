@@ -389,7 +389,8 @@ impl Apu {
     }
 
     /// The state the boot ROM hands over in: on, with channel 1 left running silently.
-    pub fn post_boot(cgb: bool) -> Self {
+    /// `compatible` is a CGB's to a cartridge without CGB support.
+    pub fn post_boot(cgb: bool, compatible: bool) -> Self {
         let mut apu = Self::new(cgb);
         for (addr, value) in [
             (0xFF26, 0x80),
@@ -404,7 +405,12 @@ impl Apu {
         apu.write(0xFF25, 0xF3);
         // Channel 1 goes on with the last note's frequency. How far it and the frame sequencer
         // have come is fitted to gambatte's ch1_init_pos and ch2_init_env_counter_timing.
-        let (step, position, timer) = if cgb { (0, 6, 149) } else { (1, 2, 25) };
+        // A compatible CGB hands over 2008 T-cycles later by DIV, eight of channel 1's steps.
+        let (step, position, timer) = match (cgb, compatible) {
+            (false, _) => (1, 2, 25),
+            (true, false) => (0, 6, 149),
+            (true, true) => (1, 6, 157),
+        };
         apu.step = step;
         let square = &mut apu.square[0];
         square.frequency = 0x7C1;
@@ -1385,6 +1391,25 @@ mod tests {
             apu.square[0].timer,
             4 + PULSE_TRIGGER_DELAY - PULSE_RETRIGGER_LEAD
         );
+    }
+
+    #[test]
+    fn a_cgb_hands_a_monochrome_game_its_apu_as_much_later_as_div() {
+        use crate::machine::{POST_BOOT_DIV_COUNTER_CGB, POST_BOOT_DIV_COUNTER_CGB_COMPATIBLE};
+        use crate::timer::Timer;
+        let mut native = Apu::post_boot(true, false);
+        let mut timer = Timer::new(POST_BOOT_DIV_COUNTER_CGB);
+        while timer != Timer::new(POST_BOOT_DIV_COUNTER_CGB_COMPATIBLE) {
+            let before = timer.apu_clock(false);
+            timer.tick();
+            if before && !timer.apu_clock(false) {
+                native.clock_frame_sequencer(false);
+            }
+            native.tick(4);
+        }
+        let compatible = Apu::post_boot(true, true);
+        let stands = |apu: &Apu| (apu.step, apu.square[0].position, apu.square[0].timer);
+        assert_eq!(stands(&compatible), stands(&native));
     }
 
     #[test]
