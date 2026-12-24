@@ -1,0 +1,10 @@
+[package]
+name = "intact-state"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Save states that outlive changes to the layout of what they save, for the intact cores"
+license = "MIT OR Apache-2.0"
+keywords = ["emulator", "savestate"]
+categories = ["emulators", "encoding"]
+rust-version = "1.97"

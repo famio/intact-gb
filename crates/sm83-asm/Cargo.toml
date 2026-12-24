@@ -1,0 +1,10 @@
+[package]
+name = "sm83-asm"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "A small assembler for the SM83, the CPU of the Game Boy"
+license = "MIT OR Apache-2.0"
+keywords = ["gameboy", "assembler", "sm83"]
+categories = ["emulators", "development-tools"]
+rust-version = "1.97"
