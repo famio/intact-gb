@@ -1024,6 +1024,34 @@ const GBMICROTEST_UNJUDGED: &[&str] = &[
     "wave_write_to_0xC003",
 ];
 
+/// SameSuite, its SGB ROMs on one and the rest on a CGB. The ROMs expected to fail are listed in
+/// same_suite_failing.txt, which SAME_SUITE_UPDATE rewrites: some are for other revisions of the
+/// CGB than this one, by their name or as its README says.
+#[test]
+#[ignore = "needs .test-data; run tools/fetch-test-data.sh, then cargo test --release -- --ignored"]
+fn same_suite() {
+    let names = roms_in("same-suite");
+    assert!(
+        !names.is_empty(),
+        "no test ROMs found; run tools/fetch-test-data.sh"
+    );
+    let failing = names
+        .iter()
+        .filter(|name| {
+            let sgb = name.starts_with("same-suite/sgb/");
+            mooneye_on(name, if sgb { Model::Sgb } else { Model::Cgb }).is_err()
+        })
+        .cloned()
+        .collect();
+    check_failing_list(
+        failing,
+        names.len(),
+        "same_suite_failing.txt",
+        include_str!("same_suite_failing.txt"),
+        "SAME_SUITE_UPDATE",
+    );
+}
+
 /// GBMicrotest, verified on a DMG, but for the ROMs that give no verdict. The ROMs expected to
 /// fail are listed in gbmicrotest_failing.txt, which GBMICROTEST_UPDATE rewrites. Two expect
 /// what no DMG gives: halt_op_dupe_delay DIV at $55 some 60 cycles after resetting it, and

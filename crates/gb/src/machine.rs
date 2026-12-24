@@ -1326,7 +1326,7 @@ impl Machine {
             self.settle();
         }
         self.catch_up();
-        if (0xFF10..=0xFF3F).contains(&addr) {
+        if matches!(addr, 0xFF10..=0xFF3F | 0xFF76 | 0xFF77) {
             self.flush_apu();
         }
         self.disturb_dma(addr, None);
@@ -2430,7 +2430,7 @@ impl Machine {
             0xFF72 | 0xFF73 if self.cgb() => self.scratch[addr as usize - 0xFF72],
             0xFF74 if self.cgb_registers() => self.scratch[2],
             0xFF75 if self.cgb() => 0x8F | self.scratch[3],
-            0xFF76 | 0xFF77 if self.cgb() => 0x00,
+            0xFF76 | 0xFF77 if self.cgb() => self.apu.pcm(addr),
             // Unmapped I/O reads as all ones (mooneye unused_hwio-GS).
             0xFF03 | 0xFF08..=0xFF0E | 0xFF4C..=0xFF7F => 0xFF,
             0xFF00..=0xFF7F => self.io[addr as usize - 0xFF00],
@@ -3694,6 +3694,49 @@ mod tests {
             }
             assert_eq!(m.load(0xFF0F) & INT_TIMER, kept, "early={early}");
         }
+    }
+
+    #[test]
+    fn pcm12_and_pcm34_read_the_channels_digital_outputs_on_a_cgb() {
+        // The register is read in the cycles a game's instruction takes, the APU behind by then.
+        let outputs = |mut m: Machine| {
+            m.eager = false;
+            for (addr, value) in [
+                (0xFF26, 0x00),
+                (0xFF26, 0x80),
+                (0xFF11, 0xC0),
+                (0xFF12, 0xA0),
+                (0xFF13, 0x00),
+                (0xFF14, 0x87),
+                (0xFF16, 0xC0),
+                (0xFF17, 0x50),
+                (0xFF18, 0x00),
+                (0xFF19, 0x87),
+                (0xFF1A, 0x80),
+                (0xFF1C, 0x20),
+                (0xFF21, 0x70),
+                (0xFF23, 0x80),
+            ] {
+                m.write(addr, value);
+            }
+            for addr in 0xFF30..=0xFF3F {
+                m.store(addr, 0x99);
+            }
+            m.write(0xFF1D, 0x00);
+            m.write(0xFF1E, 0x87);
+            // Past the pulses' first step and the wave's first fetch.
+            (0..300).for_each(|_| m.tick());
+            let pulses = m.read(0xFF76);
+            // The noise puts out its volume at some point.
+            let mut seen = 0;
+            for _ in 0..200 {
+                seen |= m.read(0xFF77);
+            }
+            m.write(0xFF76, 0xFF);
+            (pulses, seen)
+        };
+        assert_eq!(outputs(cgb()), (0x5A, 0x79));
+        assert_eq!(outputs(Machine::post_boot(Chip::Dmg, None)), (0xFF, 0xFF));
     }
 
     #[test]

@@ -59,6 +59,9 @@ included: `tools/fetch-test-data.sh` downloads them, then
   sound. Those that come with only a picture are not judged.
 - wilbertpol's fork of mooneye, its `acceptance` ROMs: all but 7 Game Boy Color ROMs, which test a
   later revision of the console.
+- SameSuite: 48 of its 78 ROMs pass. The rest are mostly about the pulse and noise channels' finest
+  timing, some of them for other revisions of the console (`crates/gb/src/same_suite_failing.txt`
+  lists them).
 - GBMicrotest: all but 2 of the ROMs that report a result.
 
 ## Sources

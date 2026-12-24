@@ -797,14 +797,27 @@ impl Apu {
         stepped
     }
 
-    // What changes anything this reads outside a channel's step must set `unmixed`.
-    fn mix(&self) -> [i32; 2] {
-        let digital = [
+    // Each channel's digital output, 0 to 15.
+    fn digital(&self) -> [u8; 4] {
+        [
             self.square[0].output(),
             self.square[1].output(),
             self.wave.output(),
             self.noise.output(),
-        ];
+        ]
+    }
+
+    /// PCM12 and PCM34, a CGB's view of the channels' digital outputs, two to a byte (Pan Docs,
+    /// "Audio Details"). Revisions up to CGB-C garble one read in the M-cycle it changes
+    /// (SameSuite's README); how is not known, so it reads as on the later ones.
+    pub fn pcm(&self, addr: u16) -> u8 {
+        let [one, two, three, four] = self.digital();
+        if addr == 0xFF76 { one | two << 4 } else { three | four << 4 }
+    }
+
+    // What changes anything this reads outside a channel's step must set `unmixed`.
+    fn mix(&self) -> [i32; 2] {
+        let digital = self.digital();
         let dacs = [
             self.square[0].dac,
             self.square[1].dac,
