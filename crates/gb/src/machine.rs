@@ -925,7 +925,8 @@ impl Machine {
     // The APU's part of an M-cycle's start, which in most cycles is nothing.
     fn start_apu_cycle(&mut self) {
         if !self.apu.settled() {
-            self.apu().start_cycle();
+            let dots = self.dots_per_cycle() as u32;
+            self.apu().start_cycle(dots);
         }
     }
 
@@ -1533,7 +1534,7 @@ impl Machine {
                     (serial.1, serial.2) = (serial.1 - 1, serial.2 << 1 | 1);
                 }
             }
-            apu.start_cycle();
+            apu.start_cycle(self.dots_per_cycle() as u32);
             apu.tick(self.dots_per_cycle() as u32);
         }
         (timer, serial, apu)
@@ -2650,7 +2651,10 @@ impl Machine {
         if stops_hdma {
             // It comes too late for the block of an HBlank that has begun.
             self.look_for_hblank();
-            self.hdma.hblank = false;
+            // The length it gives is taken all the same (SameSuite's hdma_mode0).
+            if std::mem::take(&mut self.hdma.hblank) {
+                self.hdma.blocks = (value & 0x7F) + 1;
+            }
             return;
         }
         let blocked = match region(addr) {
@@ -4512,8 +4516,8 @@ mod tests {
             nop(&mut m);
         }
         assert_eq!((m.load(0xFF55), m.ppu.vram()[0x10]), (0x00, 0xCD));
-        m.write(0xFF55, 0x00);
-        assert_eq!(m.load(0xFF55), 0x80);
+        m.write(0xFF55, 0x05);
+        assert_eq!(m.load(0xFF55), 0x85);
     }
     // LYC leaves 0 with the LCD off: switched on, line 0 does not match the LYC left behind.
     #[test]

@@ -1025,8 +1025,9 @@ const GBMICROTEST_UNJUDGED: &[&str] = &[
 ];
 
 /// SameSuite, its SGB ROMs on one and the rest on a CGB. The ROMs expected to fail are listed in
-/// same_suite_failing.txt, which SAME_SUITE_UPDATE rewrites: some are for other revisions of the
-/// CGB than this one, by their name or as its README says.
+/// same_suite_failing.txt, which SAME_SUITE_UPDATE rewrites: all are for other revisions of the CGB
+/// than this one, but for channel_1_freq_change_timing-cgb0BC, two of whose reads are garbled in
+/// a way `Apu::pcm` leaves out.
 #[test]
 #[ignore = "needs .test-data; run tools/fetch-test-data.sh, then cargo test --release -- --ignored"]
 fn same_suite() {

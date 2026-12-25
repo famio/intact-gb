@@ -54,7 +54,8 @@ pub(crate) struct Sgb {
     packet: [u8; 16],
     // The packets of a command so far, and how many it has.
     command: Vec<u8>,
-    // The joypads read: 1, 2 or 4, and which is selected, from 0.
+    // The joypads read: 1, 2 or 4, or 3 for the mode there is no use for, and which is selected,
+    // from 0.
     pub players: u8,
     pub player: u8,
     // The four palettes the Game Boy's picture is drawn in, colour 0 shared by all.
@@ -152,7 +153,7 @@ impl Sgb {
     /// Whether a loaded state's joypads and palettes are ones there are. Its tables are
     /// whole: a state's lists are taken at the length they have here.
     pub fn sane(&self) -> bool {
-        matches!(self.players, 1 | 2 | 4)
+        (1..=4).contains(&self.players)
             && self.player < self.players
             && self.attributes.iter().all(|&palette| palette < 4)
     }
@@ -285,12 +286,11 @@ impl Sgb {
             0x0B | 0x13 | 0x14 | 0x15 => self.transfer = Some([data[0] >> 3, data[1], TRANSFER_FRAMES]),
             // ICON_EN's bits are about the SNES's own menus, which are not run.
             0x11 => {
-                self.players = match data[1] & 3 {
-                    1 => 2,
-                    3 => 4,
-                    _ => 1,
-                };
-                self.player &= self.players - 1;
+                self.players = (data[1] & 3) + 1;
+                // Mode 2 only ever selects joypad 1 or 3, going by one more than the others
+                // (SameSuite's command_mlt_req).
+                let more = (self.players == 3) as u8;
+                self.player = (self.player + more) & (self.players - 1);
             }
             0x17 => self.mask = data[1] & 3,
             _ => {}
@@ -559,6 +559,23 @@ mod tests {
         let second = sgb.joypad_id().unwrap();
         assert_ne!(first, second);
         assert!(matches!(first, 0x0E | 0x0F) && matches!(second, 0x0E | 0x0F));
+    }
+
+    // The rest is SameSuite's command_mlt_req.
+    #[test]
+    fn mlt_req_2_only_selects_the_first_joypad_or_the_third() {
+        let id = |steps: u8| {
+            let mut sgb = listening();
+            sgb.players = 4;
+            sgb.player = steps;
+            send(&mut sgb, &[0x11 << 3 | 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            let id = sgb.joypad_id().unwrap();
+            sgb.write_lines(0x10);
+            sgb.write_lines(0x30);
+            assert_eq!(sgb.joypad_id(), Some(id));
+            id
+        };
+        assert_eq!([0, 1, 2, 3].map(id), [0x0D, 0x0D, 0x0F, 0x0F]);
     }
 
     #[test]

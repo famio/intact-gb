@@ -211,7 +211,7 @@ fn a_cartridge_put_in_has_a_picture_of_its_own_size_before_it_runs() {
 fn a_state_with_a_super_game_boy_that_cannot_be_is_corrupt() {
     let spoils: [fn(&mut crate::sgb::Sgb); 3] = [
         |sgb| sgb.attributes[7] = 4,
-        |sgb| sgb.players = 3,
+        |sgb| sgb.players = 5,
         |sgb| sgb.player = 1,
     ];
     for spoil in spoils {
