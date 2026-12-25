@@ -5,29 +5,53 @@ output and no file access: you give it a cartridge and the buttons, and it gives
 sound. Its own code is all safe Rust, and it depends only on `intact-state`, which has no
 dependencies.
 
+It is still at 0.1, so the API may change.
+
+## Getting started
+
+It is not on crates.io yet, so take it from GitHub, in your `Cargo.toml` (Rust 1.97 or later):
+
+```toml
+[dependencies]
+intact-gb = { git = "https://github.com/famio/intact-gb" }
+```
+
+Then load a game, and run it a frame at a time:
+
 ```rust
 use intact_gb::{Buttons, Cartridge, GameBoy, Model};
 
-let cartridge = Cartridge::new(std::fs::read("game.gb")?)?;
-let model = Model::for_cartridge(&cartridge);
-let mut gb = GameBoy::new(48_000);
-gb.insert(cartridge, model)?;
-if let Ok(save) = std::fs::read("game.sav") {
-    gb.load_battery_save(&save)?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cartridge = Cartridge::new(std::fs::read("game.gb")?)?;
+    let model = Model::for_cartridge(&cartridge);
+    let mut gb = GameBoy::new(48_000); // the sound's sample rate
+    gb.insert(cartridge, model)?;
+    if let Ok(save) = std::fs::read("game.sav") {
+        gb.load_battery_save(&save)?;
+    }
+
+    let mut audio = Vec::new();
+    for _ in 0..600 { // about 10 seconds
+        gb.set_buttons(Buttons { start: true, ..Buttons::default() });
+        gb.run_frame();
+        show(gb.frame(), gb.frame_size());
+        gb.drain_audio(&mut audio);
+        play(&audio);
+        audio.clear();
+    }
+
+    if let Some(save) = gb.battery_save() {
+        std::fs::write("game.sav", save)?;
+    }
+    Ok(())
 }
 
-let mut audio = Vec::new(); // 48 kHz stereo, left and right in turn
-loop {
-    gb.set_buttons(Buttons { start: true, ..Buttons::default() });
-    gb.run_frame();
-    show(gb.frame()); // RGBA, gb.frame_size()
-    audio.clear();
-    gb.drain_audio(&mut audio);
-    play(&audio);
-}
+// These two are yours to write, with whatever window and sound library you use.
+fn show(_rgba: &[u8], (_width, _height): (usize, usize)) {}
+fn play(_stereo: &[f32]) {} // left and right in turn
 ```
 
-Write `gb.battery_save()` to a file to keep a game's save. `cargo doc --open` has the rest.
+`cargo doc --open` describes the rest of the API.
 
 ## What it runs
 
@@ -48,21 +72,34 @@ takes your own dump.
 
 ## Accuracy
 
-The tests run these suites, for the consoles this core follows (DMG and CGB-B/C). The ROMs are not
-included: `tools/fetch-test-data.sh` downloads them, then
-`cargo test --release -- --ignored --skip zz_write_state_fixtures` runs them all, which takes a while.
+It passes nearly every test ROM it is run against. The few it fails mostly test other revisions of
+the console: this core follows the original Game Boy (DMG) and the Game Boy Color's CPU revision C.
 
-- All pass: blargg's CPU, timing, sound, OAM bug and interrupt time ROMs, mooneye-test-suite,
-  dmg-acid2, cgb-acid2, cgb-acid-hell, and those of mealybug-tearoom with a reference picture.
-- AGE: all pass, but the third phase of `oam-write-dmgC` is not judged.
-- gambatte: every ROM that shows a hex result passes, and every one judged by whether it makes a
-  sound. Those that come with only a picture are not judged.
-- wilbertpol's fork of mooneye, its `acceptance` ROMs: all but 7 Game Boy Color ROMs, which test a
-  later revision of the console.
-- SameSuite: 71 of its 78 ROMs pass. Six of the rest are for other revisions of the console, and one
-  goes by the garbled PCM12 reads of revisions up to CGB-C, which aren't emulated
-  (`crates/gb/src/same_suite_failing.txt` lists them).
-- GBMicrotest: all but 2 of the ROMs that report a result.
+| Test suite | Result | Not passing |
+|---|---|---|
+| blargg: CPU, timing, sound, OAM bug, interrupt time | All pass | |
+| mooneye-test-suite | All pass ¹ | |
+| mooneye-test-suite, wilbertpol's fork (`acceptance`) | All but 7 | For a later Game Boy Color |
+| dmg-acid2, cgb-acid2, cgb-acid-hell | All pass | |
+| mealybug-tearoom-tests | All pass ¹ | |
+| AGE | All pass ¹ | |
+| gambatte | All pass ¹ | |
+| SameSuite | 71 of 78 | 6 are for other revisions; 1 needs a flaw in reading PCM12 that isn't emulated |
+| GBMicrotest | 480 of 482 ¹ | 2 expect values that look wrong for a real Game Boy |
+
+¹ Of the ROMs these tests judge. They leave out:
+
+- mooneye's and AGE's that are only for consoles or revisions this core doesn't follow
+- mealybug-tearoom's without a reference picture, and a part of AGE's `oam-write-dmgC`
+- gambatte's whose names give no value or sound to check for, most of which come with a picture
+- GBMicrotest's 31 that report no result
+
+The ROMs are not included. To run the tests yourself, which takes about half an hour:
+
+```sh
+tools/fetch-test-data.sh
+cargo test --release -- --ignored --skip zz_write_state_fixtures
+```
 
 ## Sources
 
