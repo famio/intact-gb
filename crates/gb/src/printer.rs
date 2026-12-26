@@ -251,6 +251,10 @@ impl Printer {
         };
     }
 
+    pub(crate) fn sane(&self) -> bool {
+        self.buffer.len() <= BUFFER && self.packet.data.len() <= self.packet.length as usize
+    }
+
     // Carries out the packet just ended, after its status went back.
     fn run(&mut self, now: u64) {
         let packet = std::mem::take(&mut self.packet);
@@ -387,6 +391,35 @@ mod tests {
         assert!(out.shades[..WIDTH * 8].iter().all(|&s| s == 1));
         assert!(out.shades[WIDTH * 8..].iter().all(|&s| s == 3));
         assert_eq!(p.take_printout(now), None);
+    }
+
+    #[test]
+    fn a_state_taken_with_the_buffer_full_loads() {
+        use crate::state::{Layout, Reader, Snapshot};
+        let (mut p, mut now) = (Printer::default(), 0);
+        for _ in 0..BUFFER / BAND + 1 {
+            send(&mut p, &mut now, &packet(4, false, &band(3)));
+        }
+        assert_eq!(p.buffer.len(), BUFFER);
+        let load = |p: &Printer| {
+            let mut saved = Vec::new();
+            p.save_to(&mut saved);
+            let layout = Layout::parse(&intact_state::layout_of::<Printer>()).unwrap();
+            let mut loaded = Printer::default();
+            loaded.load_from(&mut Reader::new(&saved), &layout).unwrap();
+            loaded
+        };
+        let loaded = load(&p);
+        assert!(loaded.buffer == p.buffer && loaded.sane());
+        p.buffer.push(0);
+        assert!(!load(&p).sane());
+
+        // Half a packet is sound; one with more data than its length is not.
+        let mut p = Printer::default();
+        send(&mut p, &mut now, &packet(4, false, &band(3))[..100]);
+        assert!(load(&p).sane());
+        p.packet.length = 1;
+        assert!(!load(&p).sane());
     }
 
     #[test]

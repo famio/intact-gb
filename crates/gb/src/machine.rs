@@ -588,6 +588,7 @@ impl Machine {
             && self.ppu.sane()
             && self.apu.sane()
             && self.sgb.as_ref().is_none_or(|sgb| sgb.sane())
+            && self.printer.as_ref().is_none_or(|printer| printer.sane())
     }
 
     // An access to OAM's page meets the DMG's OAM corruption bug while the PPU scans.

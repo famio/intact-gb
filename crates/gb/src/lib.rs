@@ -101,7 +101,7 @@ use machine::{BOOT_ROM_SIZE, Machine};
 use mbc::Mbc;
 use sgb::Sgb;
 use sound::Output;
-use state::{Header, Snapshot};
+use state::{FORMAT, Header};
 
 pub use camera::{SENSOR_HEIGHT as CAMERA_HEIGHT, SENSOR_WIDTH as CAMERA_WIDTH};
 pub use cartridge::{Cartridge, CartridgeError, ColorSupport};
@@ -330,11 +330,6 @@ impl Palette {
         let [r, g, b] = self.0[shade as usize];
         [r, g, b, 0xFF]
     }
-}
-
-fn state_layout() -> &'static str {
-    static LAYOUT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    LAYOUT.get_or_init(state::layout_of::<(Cpu, (Machine, (Mbc, i64)))>)
 }
 
 /// Widens each 5-bit channel by repeating its top bits, as cgb-acid2's reference does.
@@ -665,21 +660,14 @@ impl GameBoy {
         let Some(mbc) = self.machine.mbc.as_ref().filter(|_| !self.booting() && between) else {
             return Err(StateError::NotRunning);
         };
-        state::begin(
-            out,
-            &Header {
-                layout: state_layout(),
-                model: self.machine.model as u8,
-                game: mbc.cartridge().identity(),
-            },
-        );
         #[cfg(any(debug_assertions, test))]
         assert!(!self.machine.ppu.planned(), "a state taken under a planned line");
-        self.cpu.save_to(out);
-        self.machine.save_to(out);
-        mbc.save_to(out);
-        self.dot_debt.save_to(out);
-        state::finish(out, sealed);
+        let header = Header {
+            model: self.machine.model as u8,
+            game: mbc.cartridge().identity(),
+        };
+        let parts = (&self.cpu, (&self.machine, (mbc, &self.dot_debt)));
+        FORMAT.save(out, header, sealed, parts);
         Ok(())
     }
 
@@ -695,7 +683,8 @@ impl GameBoy {
     }
 
     fn load(&mut self, state: &[u8], sealed: bool) -> Result<(), StateError> {
-        let (header, layout, mut r) = state::open(state, sealed)?;
+        let state = FORMAT.open(state, sealed)?;
+        let header = state.header();
         let Some(running) = &self.machine.mbc else {
             return Err(StateError::NotRunning);
         };
@@ -722,9 +711,7 @@ impl GameBoy {
         let mut cpu = Cpu::new();
         let mut machine = Machine::post_boot(model, None);
         let mut dot_debt = 0i64;
-        let mut parts = (&mut cpu, (&mut machine, (&mut mbc, &mut dot_debt)));
-        parts.load_from(&mut r, &layout)?;
-        state::end(&r)?;
+        state.load((&mut cpu, (&mut machine, (&mut mbc, &mut dot_debt))))?;
         // A run overshoots by up to one instruction: a speed switch's stall of almost two frames.
         if !machine.sane() || !(-4 * CYCLES_PER_FRAME as i64..=0).contains(&dot_debt) {
             return Err(StateError::Corrupt);

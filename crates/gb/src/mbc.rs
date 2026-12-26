@@ -1209,7 +1209,7 @@ mod tests {
         let mut out = Vec::new();
         mbc.camera.save_to(&mut out);
         let mut other = Camera::new();
-        let layout = crate::state::Layout::parse(&crate::state::layout_of::<Camera>()).unwrap();
+        let layout = crate::state::Layout::parse(&intact_state::layout_of::<Camera>()).unwrap();
         other.load_from(&mut crate::state::Reader::new(&out), &layout).unwrap();
         assert_eq!(other, mbc.camera);
         assert_eq!(other.read(0xA000, 0), 0x07);

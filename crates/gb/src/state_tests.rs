@@ -1,3 +1,4 @@
+use crate::state::FORMAT;
 use crate::{BootRom, Cartridge, GameBoy, Model, StateError};
 
 fn cartridge(title: u8, kind: u8, ram: u8) -> Cartridge {
@@ -34,7 +35,7 @@ fn state_of(gb: &GameBoy) -> Vec<u8> {
 // Recomputes the trailing checksum, so a change reaches the check it is meant for.
 fn resealed(mut state: Vec<u8>) -> Vec<u8> {
     state.truncate(state.len() - 8);
-    crate::state::finish(&mut state, true);
+    state.extend(crate::state::fingerprint(&state).to_le_bytes());
     state
 }
 
@@ -176,9 +177,10 @@ fn states_of_earlier_layouts_still_load_and_run() {
         let mut gb = running(Model::Dmg);
         gb.load_state(kept).unwrap();
         assert_eq!(gb.machine.hidden_frames, 0, "a state from before the count shows at once");
-        let (header, ..) = crate::state::open(kept, true).unwrap();
-        if header.layout == crate::state_layout() {
-            assert_eq!(state_of(&gb), kept);
+        let now = state_of(&gb);
+        let layout = |state| FORMAT.open(state, true).unwrap().layout();
+        if layout(kept) == layout(&now) {
+            assert_eq!(now, kept);
         }
         for _ in 0..5 {
             gb.run_frame();
