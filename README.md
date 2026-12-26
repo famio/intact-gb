@@ -2,19 +2,18 @@
 
 A Game Boy, Game Boy Color and Super Game Boy emulator core in Rust. It has no window, no sound
 output and no file access: you give it a cartridge and the buttons, and it gives you pictures and
-sound. Its own code is all safe Rust, and it depends only on `intact-state`, which has no
-dependencies.
+sound. Its own code is all safe Rust, and it depends only on
+[intact-state](https://crates.io/crates/intact-state), which has no dependencies.
 
 It is still at 0.1, so the API may change.
 
 ## Getting started
 
-It is not on crates.io yet, so take it from GitHub, in your `Cargo.toml` (Rust 1.97 or later):
-
-```toml
-[dependencies]
-intact-gb = { git = "https://github.com/famio/intact-gb" }
+```sh
+cargo add intact-gb
 ```
+
+It needs Rust 1.97 or later.
 
 Then load a game, and run it a frame at a time:
 
