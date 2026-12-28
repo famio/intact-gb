@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::camera::Camera;
 use crate::cartridge::{self, Cartridge, CartridgeError};
+use crate::game_pak::MapperRegisters;
 use crate::huc3::{self, Huc3Clock};
 use crate::mbc7::{self, Mbc7};
 use crate::tama5::{self, Tama5};
@@ -142,6 +143,7 @@ fn multicart(rom: &[u8]) -> bool {
     rom.len() == 0x10_0000 && is_logo(&rom[GAME..GAME + LOGO_LEN])
 }
 
+#[derive(Clone)]
 pub struct Mbc {
     kind: Kind,
     cartridge: Cartridge,
@@ -492,6 +494,30 @@ impl Mbc {
             high | (mid_high as usize) << 5 | low_high as usize,
         ]
         .map(at)
+    }
+
+    pub(crate) fn registers(&self) -> MapperRegisters {
+        MapperRegisters {
+            ram_enabled: self.ram_enabled,
+            rom_bank: self.rom_bank,
+            upper_bank: self.upper_bank,
+            banking_mode: self.banking_mode,
+        }
+    }
+
+    pub(crate) fn set_registers(&mut self, registers: MapperRegisters) {
+        MapperRegisters {
+            ram_enabled: self.ram_enabled,
+            rom_bank: self.rom_bank,
+            upper_bank: self.upper_bank,
+            banking_mode: self.banking_mode,
+        } = registers;
+        self.map_rom();
+    }
+
+    /// Forgets the first of the two writes that latch an MBC3's clock.
+    pub(crate) fn disarm_clock_latch(&mut self) {
+        self.clock.disarm_latch();
     }
 
     /// Where each half of the ROM's address space starts in the ROM.

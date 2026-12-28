@@ -61,6 +61,8 @@ fn play(_stereo: &[f32]) {} // left and right in turn
   the Pocket Camera. Not MBC6, nor unlicensed mappers.
 - **Accessories:** the link cable, infrared, and the Game Boy Printer. `link::LinkedPair` runs two
   Game Boys in one program, and the `link` module carries a link between two.
+- **Without a console:** `GamePak` is a cartridge on its own, for something else that reads and
+  writes it, as the Nintendo 64's Transfer Pak does. It takes MBC1, MBC2, MBC3, MBC5 or no mapper.
 - **Also:** save states, cheats, and the colors a Game Boy Color gives Game Boy games.
 
 ## Boot ROMs

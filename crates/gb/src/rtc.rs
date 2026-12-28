@@ -38,6 +38,10 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
+    pub fn disarm_latch(&mut self) {
+        self.latch_armed = false;
+    }
+
     /// A write to 0x6000-0x7FFF: 0x00 then 0x01 latches the registers.
     pub fn write_latch(&mut self, regs: &[u8; 5], value: u8) {
         if self.latch_armed && value == 0x01 {

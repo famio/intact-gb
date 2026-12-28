@@ -234,7 +234,7 @@ impl Cartridge {
 
     /// Tells a state's game: a hash of the whole ROM, which a patched game keeping the header
     /// does not share.
-    pub(crate) fn identity(&self) -> u64 {
+    pub fn identity(&self) -> u64 {
         self.identity
     }
 

@@ -1,5 +1,5 @@
-//! A Game Boy, Game Boy Color and Super Game Boy, in safe Rust with no dependencies outside
-//! this workspace.
+//! A Game Boy, Game Boy Color and Super Game Boy, in safe Rust that depends only on
+//! [intact-state](https://crates.io/crates/intact-state).
 //!
 //! ```no_run
 //! use intact_gb::{Buttons, Cartridge, GameBoy, Model};
@@ -61,6 +61,7 @@ mod cpu;
 #[cfg(test)]
 mod cpu_tests;
 mod fifo;
+mod game_pak;
 mod huc3;
 mod huc3_tone;
 #[cfg(test)]
@@ -105,6 +106,7 @@ use state::{FORMAT, Header};
 
 pub use camera::{SENSOR_HEIGHT as CAMERA_HEIGHT, SENSOR_WIDTH as CAMERA_WIDTH};
 pub use cartridge::{Cartridge, CartridgeError, ColorSupport};
+pub use game_pak::{GamePak, MapperRegisters};
 pub use sgb::{BORDER_HEIGHT as SGB_BORDER_HEIGHT, BORDER_WIDTH as SGB_BORDER_WIDTH};
 pub use mbc::{save_fits, SaveError};
 pub use state::StateError;

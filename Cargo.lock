@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "intact-gb"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "intact-state",
  "sm83-asm",
@@ -18,4 +18,4 @@ checksum = "e83ca15a01413e29d1cb9c9058a5482d6a240e254520eefbcf4e8f883fb57c9e"
 
 [[package]]
 name = "sm83-asm"
-version = "0.1.0"
+version = "0.1.1"
