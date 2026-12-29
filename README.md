@@ -52,6 +52,15 @@ fn play(_stereo: &[f32]) {} // left and right in turn
 
 `cargo doc --open` describes the rest of the API.
 
+Build with optimization: a debug build is many times slower. To keep your own program a debug build
+and optimize only its dependencies, put this in its `Cargo.toml`:
+
+```toml
+[profile.dev.package."*"]
+opt-level = 3
+debug-assertions = false
+```
+
 ## What it runs
 
 - **Consoles:** Game Boy, Game Boy Color, and the Super Game Boy's colors, borders and multiplayer.
@@ -115,3 +124,6 @@ at your option.
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the
 work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any
 additional terms or conditions.
+
+This project is not affiliated with Nintendo. Game Boy, Game Boy Color and Super Game
+Boy are trademarks of Nintendo.
